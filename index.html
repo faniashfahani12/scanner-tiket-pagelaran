@@ -1,0 +1,154 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scanner Tiket Pagelaran Seni</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f1f4f8; color:#243653; padding:16px; }
+    .box { max-width:480px; margin:auto; background:white; padding:20px; border-radius:14px; }
+    h2 { text-align:center; }
+    input, button { width:100%; box-sizing:border-box; padding:14px; margin-top:12px; border-radius:8px; font-size:16px; }
+    input { border:1px solid #ccc; }
+    button { border:0; background:#243653; color:white; }
+    #reader { width:100%; margin-top:16px; }
+    #result { display:none; margin-top:18px; padding:15px; border-radius:8px; text-align:center; line-height:1.6; }
+    .success { background:#d9f5e5; color:#176b3a; }
+    .error { background:#ffe1e1; color:#a32020; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Scanner Tiket Panitia</h2>
+    <p style="text-align:center">Pagelaran Seni — Sesi 2</p>
+
+    <label for="adminKey">Kunci akses panitia</label>
+    <input id="adminKey" type="password" placeholder="Masukkan kunci panitia">
+
+    <div id="reader"></div>
+    <button onclick="startScanner()">Aktifkan Kamera</button>
+    <div id="result"></div>
+  </div>
+
+<script>
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyAuIEbRE22Qj-9Yw5BjOAWdiZf4aY8baC6pgIKXolASVfU7a_oAOgi5NKmOiQHburM/exec';
+
+let scanner = null;
+let processing = false;
+
+function showResult(message, success) {
+  const box = document.getElementById('result');
+  box.style.display = 'block';
+  box.className = success ? 'success' : 'error';
+  box.textContent = message;
+}
+
+async function startScanner() {
+  const key = document.getElementById('adminKey').value.trim();
+
+  if (!key) {
+    showResult('Masukkan kunci akses panitia terlebih dahulu.', false);
+    return;
+  }
+
+  if (scanner) return;
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showResult('Browser ini tidak mendukung akses kamera.', false);
+    return;
+  }
+
+  try {
+    const cameras = await Html5Qrcode.getCameras();
+    if (!cameras.length) throw new Error('Kamera tidak ditemukan.');
+
+    scanner = new Html5Qrcode('reader');
+    const back = cameras.find(c => /back|rear|environment|belakang/i.test(c.label));
+    const cameraId = back ? back.id : cameras[cameras.length - 1].id;
+
+    await scanner.start(
+      cameraId,
+      { fps: 10, qrbox: { width: 230, height: 230 } },
+      onScanSuccess
+    );
+  } catch (error) {
+    scanner = null;
+    showResult('Kamera gagal dibuka: ' + error.message, false);
+  }
+}
+
+function onScanSuccess(decodedText) {
+  if (processing) return;
+  processing = true;
+
+  let token = '';
+  try {
+    token = new URL(decodedText).searchParams.get('t') || '';
+  } catch (e) {}
+
+  if (!token) {
+    showResult('QR CODE TIDAK VALID', false);
+    processing = false;
+    return;
+  }
+
+  const key = document.getElementById('adminKey').value.trim();
+  showResult('Memeriksa tiket...', false);
+
+  const callbackName = 'ticketCallback_' + Date.now();
+  const script = document.createElement('script');
+
+  let finished = false;
+  const cleanup = () => {
+    if (finished) return;
+    finished = true;
+    delete window[callbackName];
+    script.remove();
+    setTimeout(() => { processing = false; }, 2500);
+  };
+
+  window[callbackName] = response => {
+    if (response.ok) {
+      showResult(
+        'TIKET VALID — SILAKAN MASUK\n' +
+        response.number + '\n' +
+        response.type + ' — ' + response.session,
+        true
+      );
+    } else {
+      showResult(
+        (response.message || 'Tiket tidak valid') +
+        (response.number ? '\n' + response.number : ''),
+        false
+      );
+    }
+    cleanup();
+  };
+
+  script.onerror = () => {
+    showResult('Gagal menghubungi server validasi. Periksa koneksi internet.', false);
+    cleanup();
+  };
+
+  const params = new URLSearchParams({
+    action: 'validate',
+    t: token,
+    key: key,
+    callback: callbackName
+  });
+
+  script.src = WEB_APP_URL + '?' + params.toString();
+  document.body.appendChild(script);
+
+  setTimeout(() => {
+    if (!finished) {
+      showResult('Server tidak merespons. Silakan coba lagi.', false);
+      cleanup();
+    }
+  }, 15000);
+}
+</script>
+</body>
+</html>
